@@ -18,7 +18,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           
 
       - name: Install dependencies
@@ -45,20 +45,22 @@ jobs:
             exit 1
           }
 
-      - name: Package Wix build
+      - name: Package Wix build and source
         run: |
           python - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile, ZIP_DEFLATED
-          required = [Path("dist"), Path(".wix/build-metadata.json")]
+
+          excluded = {"node_modules", ".git", ".astro"}
           with ZipFile("hloks-wix-build.zip", "w", ZIP_DEFLATED) as z:
-              for base in required:
-                  if base.is_dir():
-                      for p in base.rglob("*"):
-                          if p.is_file():
-                              z.write(p, p.as_posix())
-                  else:
-                      z.write(base, base.as_posix())
+              for p in Path(".").rglob("*"):
+                  if not p.is_file():
+                      continue
+                  if any(part in excluded for part in p.parts):
+                      continue
+                  if p.name.startswith(".env"):
+                      continue
+                  z.write(p, p.as_posix())
           PY
 
       - name: Upload build artifact
