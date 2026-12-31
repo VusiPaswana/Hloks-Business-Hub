@@ -90,46 +90,42 @@ jobs:
               print(f"{name}: {path.stat().st_size} bytes - OK")
           PY
 
-      - name: Upload build to Wix
+            - name: Upload build to Wix
         env:
           BUILD_URL: ${{ secrets.WIX_BUILD_UPLOAD_URL }}
         run: |
           set -euo pipefail
 
           if [ -z "$BUILD_URL" ]; then
-            echo "ERROR: Wix build upload URL is missing."
+            echo "ERROR: Build URL is missing."
             exit 1
           fi
 
+          echo "Checking upload URL..."
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+
+          url = os.environ["BUILD_URL"].strip()
+          parsed = urlparse(url)
+
+          if parsed.scheme != "https" or not parsed.netloc or not parsed.query:
+              raise SystemExit("ERROR: Wix upload URL is malformed.")
+
+          print("URL format: OK")
+          PY
+
           echo "Uploading website build to Wix..."
 
-          HTTP_CODE=$(curl \
-            --silent \
-            --show-error \
-            --output wix-upload-response.txt \
-            --write-out "%{http_code}" \
+          curl --fail --show-error --silent \
             --connect-timeout 30 \
             --max-time 300 \
-            --retry 2 \
-            --retry-all-errors \
             -X PUT \
             -H "Content-Type: application/zip" \
             -H "Content-Length: $(wc -c < build.zip | tr -d ' ')" \
             --data-binary @build.zip \
-            "$BUILD_URL")
-
-          echo "Wix build upload HTTP status: $HTTP_CODE"
-
-          if [ "$HTTP_CODE" != "200" ] && \
-             [ "$HTTP_CODE" != "201" ] && \
-             [ "$HTTP_CODE" != "204" ]; then
-            echo "Build upload failed. Wix response:"
-            cat wix-upload-response.txt
-            exit 1
-          fi
-
-          echo "Wix build upload completed successfully."
-
+            "$BUILD_URL"
+          
       - name: Upload Wix deployment artifacts
         uses: actions/upload-artifact@v4
         with:
