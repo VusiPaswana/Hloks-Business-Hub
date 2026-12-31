@@ -34,6 +34,8 @@ jobs:
 
       - name: Build Astro site
         run: npx astro build
+        env:
+          WIX_CLIENT_ID: ${{ secrets.WIX_CLIENT_ID }}
 
       - name: Verify Wix Astro build output
         run: |
