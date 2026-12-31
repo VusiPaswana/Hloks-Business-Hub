@@ -1,0 +1,68 @@
+name: Build Hloks Business Hub for Wix
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f package.json ]; then
+            npm install
+          else
+            echo "Missing package.json. Add the Astro project manifest first."
+            exit 1
+          fi
+
+      - name: Build Astro site
+        run: npx astro build
+
+      - name: Verify Wix Astro build output
+        run: |
+          test -d dist || { echo "Missing dist/ output"; exit 1; }
+          test -f .wix/build-metadata.json || {
+            echo "Missing .wix/build-metadata.json. Confirm the Wix Astro integration/adapter is configured."
+            exit 1
+          }
+
+      - name: Package Wix build
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+          required = [Path("dist"), Path(".wix/build-metadata.json")]
+          with ZipFile("hloks-wix-build.zip", "w", ZIP_DEFLATED) as z:
+              for base in required:
+                  if base.is_dir():
+                      for p in base.rglob("*"):
+                          if p.is_file():
+                              z.write(p, p.as_posix())
+                  else:
+                      z.write(base, base.as_posix())
+          PY
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hloks-business-hub-wix-build
+          path: hloks-wix-build.zip
+          if-no-files-found: error
+          retention-days: 7
