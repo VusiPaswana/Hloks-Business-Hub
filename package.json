@@ -5,12 +5,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "astro dev",
-    "build": "astro build"
+    "build": "astro build",
+    "dev": "astro dev"
   },
   "dependencies": {
     "astro": "^7.2.0",
-    "@wix/astro": "3.2.1"
+    "@wix/astro": "3.2.1",
+    "@wix/astro-wix-hosting-adapter": "3.0.5"
   }
-  "@wix/astro-wix-hosting-adapter": "3.0.5"
 }
