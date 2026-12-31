@@ -1,4 +1,3 @@
-
 name: Build Hloks Business Hub for Wix
 
 on:
@@ -22,7 +21,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-       
+
       - name: Install dependencies
         run: npm install
 
@@ -33,10 +32,12 @@ jobs:
 
       - name: Verify Wix build
         run: |
-          set -e
+          set -euo pipefail
+
           test -d dist
           test -f .wix/build-metadata.json
           test -f dist/_wix/app-manifest.json
+
           echo "Wix build verified."
 
       - name: Package build ZIP
@@ -50,6 +51,8 @@ jobs:
                   for p in Path(folder).rglob("*"):
                       if p.is_file():
                           z.write(p, p.as_posix())
+
+          print("Build ZIP created.")
           PY
 
       - name: Package source ZIP
@@ -74,6 +77,8 @@ jobs:
                   if p.name in {"build.zip", "source.zip"}:
                       continue
                   z.write(p, p.as_posix())
+
+          print("Source ZIP created.")
           PY
 
       - name: Verify ZIP packages
@@ -84,61 +89,55 @@ jobs:
 
           for name in ["build.zip", "source.zip"]:
               path = Path(name)
+
               assert path.exists() and path.stat().st_size > 0
+
               with ZipFile(path) as z:
                   assert z.testzip() is None
+
               print(f"{name}: {path.stat().st_size} bytes - OK")
           PY
-     
-      
-      - name: Diagnose Wix upload URL
+
+      - name: Upload website build to Wix
         env:
           BUILD_URL: ${{ secrets.WIX_BUILD_UPLOAD_URL }}
         run: |
           set -euo pipefail
 
-          python - <<'PY'
-          import os
-          import re
-          from urllib.parse import urlsplit
+          EXPECTED_SIZE=344875
+          ACTUAL_SIZE=$(stat -c%s build.zip)
 
-          url = os.environ["BUILD_URL"].strip()
-          allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;=%")
+          echo "Checking build ZIP size..."
+          echo "Expected: $EXPECTED_SIZE bytes"
+          echo "Actual:   $ACTUAL_SIZE bytes"
 
-          print("Checking URL character encoding...")
-          invalid = sorted(set(c for c in url if c not in allowed))
-          bad_percent = bool(re.search(r"%(?![0-9A-Fa-f]{2})", url))
+          if [ "$ACTUAL_SIZE" -ne "$EXPECTED_SIZE" ]; then
+            echo "ERROR: ZIP size does not match the Wix signed upload request."
+            echo "A fresh Wix upload URL must be generated for this ZIP size."
+            exit 1
+          fi
 
-          print("Invalid URL characters found:", bool(invalid))
-          print("Invalid character codes:", [ord(c) for c in invalid])
-          print("Malformed percent encoding:", bad_percent)
+          if [ -z "$BUILD_URL" ]; then
+            echo "ERROR: Wix upload URL is missing."
+            exit 1
+          fi
 
-          parsed = urlsplit(url)
-          print("URL fragment present:", bool(parsed.fragment))
+          echo "Uploading website build to Wix..."
 
-          try:
-              print("Port parsing:", parsed.port or "No explicit port")
-          except ValueError:
-              print("Port parsing: INVALID")
+          curl --globoff --fail --show-error \
+            --connect-timeout 30 \
+            --max-time 300 \
+            -X PUT \
+            -H "Content-Type: application/zip" \
+            -H "Content-Length: $EXPECTED_SIZE" \
+            --data-binary @build.zip \
+            --output wix-upload-response.txt \
+            --write-out "\nHTTP status: %{http_code}\n" \
+            "$BUILD_URL"
 
-          if invalid or bad_percent:
-              raise SystemExit("URL encoding problem detected. Generate a fresh Wix upload URL.")
-          PY
+          echo "Wix upload request completed."
 
-          echo "Checking curl version..."
-          curl --version | head -n 1
-
-          echo "Testing URL parsing without uploading..."
-          curl --globoff --verbose --output /dev/null \
-            --connect-timeout 10 \
-            --max-time 15 \
-            "$BUILD_URL" 2>&1 | sed -E \
-            -e 's#(https://)[^/@ ]+:[^/@ ]+@#\1[REDACTED]@#g' \
-            -e 's/(X-Amz-Signature=)[^& ]+/\1[REDACTED]/g' \
-            -e 's/(X-Amz-Security-Token=)[^& ]+/\1[REDACTED]/g' \
-            -e 's/(X-Amz-Credential=)[^& ]+/\1[REDACTED]/g' || true
-
-      - name: Upload Wix deployment artifacts
+      - name: Upload GitHub deployment artifacts
         uses: actions/upload-artifact@v6
         with:
           name: hloks-wix-deployment
