@@ -18,8 +18,21 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22          
+          node-version: 24          
 
+      - name: Install Wix CLI
+        run: npm install --global @wix/cli
+
+      - name: Authenticate with Wix
+        run: wix login --api-key "$WIX_API_KEY"
+        env:
+          WIX_API_KEY: ${{ secrets.WIX_API_KEY }}
+
+      - name: Pull Wix environment variables
+        run: wix env pull
+        env:
+          WIX_CLIENT_ID: ${{ secrets.WIX_CLIENT_ID }}
+      
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
