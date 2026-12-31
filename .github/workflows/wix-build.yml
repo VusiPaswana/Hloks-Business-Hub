@@ -135,7 +135,36 @@ jobs:
           path: build.zip
           if-no-files-found: error
           retention-days: 7
+          
+      - name: Upload website build to Wix
+        env:
+          BUILD_URL: ${{ secrets.WIX_BUILD_UPLOAD_URL }}
+        run: |
+          set -euo pipefail
 
+          EXPECTED_SIZE=343694
+          ACTUAL_SIZE=$(stat -c%s build.zip)
+
+          echo "Expected: $EXPECTED_SIZE"
+          echo "Actual: $ACTUAL_SIZE"
+
+          if [ "$ACTUAL_SIZE" -ne "$EXPECTED_SIZE" ]; then
+            echo "ERROR: ZIP size mismatch."
+            exit 1
+          fi
+
+          curl --globoff --fail --show-error \
+            --connect-timeout 30 \
+            --max-time 300 \
+            -X PUT \
+            -H "Content-Type: application/zip" \
+            -H "Content-Length: $EXPECTED_SIZE" \
+            --data-binary @build.zip \
+            --output wix-upload-response.txt \
+            --write-out "\nHTTP status: %{http_code}\n" \
+            "$BUILD_URL"
+
+          echo "Wix upload completed."
       # 9. Display final build information
       - name: Build summary
         run: |
