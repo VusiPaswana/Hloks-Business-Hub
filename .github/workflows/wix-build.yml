@@ -89,30 +89,43 @@ jobs:
                   assert z.testzip() is None
               print(f"{name}: {path.stat().st_size} bytes - OK")
           PY
-
-      - name: Upload build to Wix
+     
+      - name: Diagnose and upload build to Wix
         env:
           BUILD_URL: ${{ secrets.WIX_BUILD_UPLOAD_URL }}
         run: |
           set -euo pipefail
 
-          if [ -z "$BUILD_URL" ]; then
-            echo "ERROR: Build URL is missing."
-            exit 1
-          fi
+          echo "Checking upload URL safely..."
 
-          echo "Checking upload URL..."
           python - <<'PY'
           import os
-          from urllib.parse import urlparse
+          from urllib.parse import urlsplit
 
-          url = os.environ["BUILD_URL"].strip()
-          parsed = urlparse(url)
+          url = os.environ.get("BUILD_URL", "")
+          clean = url.strip()
 
-          if parsed.scheme != "https" or not parsed.netloc or not parsed.query:
-              raise SystemExit("ERROR: Wix upload URL is malformed.")
+          print("URL present:", bool(clean))
+          print("Starts with HTTPS:", clean.startswith("https://"))
+          print("Contains whitespace:", any(c.isspace() for c in clean))
+          print("Contains control characters:", any(ord(c) < 32 or ord(c) == 127 for c in clean))
+          print("Contains non-ASCII characters:", any(ord(c) > 126 for c in clean))
+          print("Contains backslash:", "\\" in clean)
+          print("Contains unescaped brackets:", any(c in clean for c in "[]{}"))
 
-          print("URL format: OK")
+          try:
+              parsed = urlsplit(clean)
+              print("Hostname valid:", bool(parsed.hostname))
+              print("Query present:", bool(parsed.query))
+              print("Scheme:", parsed.scheme)
+          except Exception as e:
+              print("URL parsing error:", type(e).__name__)
+
+          if not clean.startswith("https://") or not parsed.hostname or not parsed.query:
+              raise SystemExit("Upload URL is invalid. Generate a fresh Wix upload URL.")
+
+          if any(c.isspace() or ord(c) < 32 or ord(c) > 126 for c in clean):
+              raise SystemExit("Upload URL contains invalid characters. Check the GitHub secret.")
           PY
 
           echo "Uploading website build to Wix..."
@@ -122,10 +135,9 @@ jobs:
             --max-time 300 \
             -X PUT \
             -H "Content-Type: application/zip" \
-            -H "Content-Length: $(wc -c < build.zip | tr -d ' ')" \
             --data-binary @build.zip \
             "$BUILD_URL"
-          
+
       - name: Upload Wix deployment artifacts
         uses: actions/upload-artifact@v4
         with:
