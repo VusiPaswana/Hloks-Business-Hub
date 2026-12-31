@@ -106,7 +106,7 @@ jobs:
       - name: Report ZIP sizes
         run: |
           wc -c build.zip source.zip
-
+      
       - name: Upload Wix packages
         uses: actions/upload-artifact@v4
         with:
@@ -114,7 +114,8 @@ jobs:
           path: |
             build.zip
             source.zip
-
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
