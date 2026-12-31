@@ -1,3 +1,4 @@
+
 name: Build Hloks Business Hub for Wix
 
 on:
@@ -11,85 +12,61 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      
-      - name: Free GitHub runner disk space
+      - name: Free disk space
         run: |
-          echo "Disk space before cleanup:"
-          df -h
-
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /usr/local/lib/android
           sudo rm -rf /opt/ghc
-          sudo rm -rf /usr/local/share/boost
           sudo apt-get clean
-
-          echo "Disk space after cleanup:"
           df -h
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24          
+          node-version: 22
+          cache: npm
 
       - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          elif [ -f package.json ]; then
-            npm install
-          else
-            echo "Missing package.json. Add the Astro project manifest first."
-            exit 1
-          fi
+        run: npm install
 
-      - name: Build Astro site
+      - name: Build Astro website
         run: npx astro build
         env:
           WIX_CLIENT_ID: ${{ secrets.WIX_CLIENT_ID }}
 
-      - name: Verify Wix Astro build output
+      - name: Verify Wix build
         run: |
-          test -d dist || { echo "Missing dist/ output"; exit 1; }
-          test -f .wix/build-metadata.json || {
-            echo "Missing .wix/build-metadata.json. Confirm the Wix Astro integration/adapter is configured."
-            exit 1
-          }
+          test -d dist
+          test -f .wix/build-metadata.json
+          test -f dist/_wix/app-manifest.json
+          echo "Wix build verified"
 
-      
-      - name: Package Wix build
+      - name: Package build ZIP
         run: |
           python - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile, ZIP_DEFLATED
-
           with ZipFile("build.zip", "w", ZIP_DEFLATED) as z:
               for folder in [".wix", "dist"]:
-                  root = Path(folder)
-                  if not root.exists():
-                      raise SystemExit(f"Missing required folder: {folder}")
-                  for p in root.rglob("*"):
+                  for p in Path(folder).rglob("*"):
                       if p.is_file():
                           z.write(p, p.as_posix())
           PY
 
-      
-      - name: Package project source
+      - name: Package source ZIP
         run: |
           python - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile, ZIP_DEFLATED
-
           excluded = {
               "node_modules", ".git", ".astro", "dist",
               ".wix", ".venv", "__pycache__", "coverage"
           }
-
-          excluded_files = {"build.zip", "source.zip"}
-
           with ZipFile("source.zip", "w", ZIP_DEFLATED) as z:
               for p in Path(".").rglob("*"):
                   if not p.is_file():
@@ -98,7 +75,7 @@ jobs:
                       continue
                   if p.name.startswith(".env"):
                       continue
-                  if p.name in excluded_files:
+                  if p.name in {"build.zip", "source.zip"}:
                       continue
                   z.write(p, p.as_posix())
           PY
@@ -106,7 +83,8 @@ jobs:
       - name: Report ZIP sizes
         run: |
           wc -c build.zip source.zip
-      
+          ls -lh build.zip source.zip
+
       - name: Upload Wix packages
         uses: actions/upload-artifact@v4
         with:
@@ -114,13 +92,5 @@ jobs:
           path: |
             build.zip
             source.zip
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: hloks-business-hub-wix-build
-          path: hloks-wix-build.zip
           if-no-files-found: error
           retention-days: 7
