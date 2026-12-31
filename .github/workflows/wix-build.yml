@@ -117,7 +117,7 @@ jobs:
 
           echo "Uploading website build to Wix..."
 
-          curl --fail --show-error --silent \
+          curl --globoff --fail --show-error --silent \
             --connect-timeout 30 \
             --max-time 300 \
             -X PUT \
