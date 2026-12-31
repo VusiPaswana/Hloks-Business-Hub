@@ -12,24 +12,18 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /opt/ghc
-          sudo apt-get clean
-          df -h
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24
-          
+          cache: npm
+
       - name: Install dependencies
         run: npm install
 
@@ -40,16 +34,18 @@ jobs:
 
       - name: Verify Wix build
         run: |
+          set -e
           test -d dist
           test -f .wix/build-metadata.json
           test -f dist/_wix/app-manifest.json
-          echo "Wix build verified"
+          echo "Wix build verified."
 
       - name: Package build ZIP
         run: |
           python - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile, ZIP_DEFLATED
+
           with ZipFile("build.zip", "w", ZIP_DEFLATED) as z:
               for folder in [".wix", "dist"]:
                   for p in Path(folder).rglob("*"):
@@ -62,10 +58,12 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile, ZIP_DEFLATED
+
           excluded = {
               "node_modules", ".git", ".astro", "dist",
               ".wix", ".venv", "__pycache__", "coverage"
           }
+
           with ZipFile("source.zip", "w", ZIP_DEFLATED) as z:
               for p in Path(".").rglob("*"):
                   if not p.is_file():
@@ -79,43 +77,67 @@ jobs:
                   z.write(p, p.as_posix())
           PY
 
-      - name: Report ZIP sizes
+      - name: Verify ZIP packages
         run: |
-          wc -c build.zip source.zip
-          ls -lh build.zip source.zip
-     
-      - name: Upload packages to Wix
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          for name in ["build.zip", "source.zip"]:
+              path = Path(name)
+              assert path.exists() and path.stat().st_size > 0
+              with ZipFile(path) as z:
+                  assert z.testzip() is None
+              print(f"{name}: {path.stat().st_size} bytes - OK")
+          PY
+
+      - name: Upload build to Wix
         env:
           BUILD_URL: ${{ secrets.WIX_BUILD_UPLOAD_URL }}
-          SOURCE_URL: ${{ secrets.WIX_SOURCE_UPLOAD_URL }}
         run: |
-          set -e
+          set -euo pipefail
+
+          if [ -z "$BUILD_URL" ]; then
+            echo "ERROR: Wix build upload URL is missing."
+            exit 1
+          fi
 
           echo "Uploading website build to Wix..."
 
-          curl --fail --show-error \
+          HTTP_CODE=$(curl \
+            --silent \
+            --show-error \
+            --output wix-upload-response.txt \
+            --write-out "%{http_code}" \
+            --connect-timeout 30 \
+            --max-time 300 \
+            --retry 2 \
+            --retry-all-errors \
             -X PUT \
-            -H "content-type: application/zip" \
-            -H "content-length: 344877" \
+            -H "Content-Type: application/zip" \
+            -H "Content-Length: $(wc -c < build.zip | tr -d ' ')" \
             --data-binary @build.zip \
-            "$BUILD_URL"
+            "$BUILD_URL")
 
-          echo "Uploading project source to Wix..."
+          echo "Wix build upload HTTP status: $HTTP_CODE"
 
-          curl --fail --show-error \
-            -X PUT \
-            -H "content-type: application/zip" \
-            --data-binary @source.zip \
-            "$SOURCE_URL"
+          if [ "$HTTP_CODE" != "200" ] && \
+             [ "$HTTP_CODE" != "201" ] && \
+             [ "$HTTP_CODE" != "204" ]; then
+            echo "Build upload failed. Wix response:"
+            cat wix-upload-response.txt
+            exit 1
+          fi
 
-          echo "Both packages uploaded successfully."
+          echo "Wix build upload completed successfully."
 
-      - name: Upload Wix packages
+      - name: Upload Wix deployment artifacts
         uses: actions/upload-artifact@v4
         with:
           name: hloks-wix-deployment
           path: |
             build.zip
             source.zip
+            wix-upload-response.txt
           if-no-files-found: error
           retention-days: 7
