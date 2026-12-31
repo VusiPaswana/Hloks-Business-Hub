@@ -83,6 +83,32 @@ jobs:
         run: |
           wc -c build.zip source.zip
           ls -lh build.zip source.zip
+     
+      - name: Upload packages to Wix
+        env:
+          BUILD_URL: ${{ secrets.WIX_BUILD_UPLOAD_URL }}
+          SOURCE_URL: ${{ secrets.WIX_SOURCE_UPLOAD_URL }}
+        run: |
+          set -e
+
+          echo "Uploading website build to Wix..."
+
+          curl --fail --show-error \
+            -X PUT \
+            -H "content-type: application/zip" \
+            -H "content-length: 344877" \
+            --data-binary @build.zip \
+            "$BUILD_URL"
+
+          echo "Uploading project source to Wix..."
+
+          curl --fail --show-error \
+            -X PUT \
+            -H "content-type: application/zip" \
+            --data-binary @source.zip \
+            "$SOURCE_URL"
+
+          echo "Both packages uploaded successfully."
 
       - name: Upload Wix packages
         uses: actions/upload-artifact@v4
