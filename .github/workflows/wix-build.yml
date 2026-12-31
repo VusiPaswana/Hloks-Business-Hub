@@ -45,14 +45,34 @@ jobs:
             exit 1
           }
 
-      - name: Package Wix build and source
+      
+      - name: Package Wix build
         run: |
           python - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile, ZIP_DEFLATED
 
-          excluded = {"node_modules", ".git", ".astro"}
-          with ZipFile("hloks-wix-build.zip", "w", ZIP_DEFLATED) as z:
+          with ZipFile("build.zip", "w", ZIP_DEFLATED) as z:
+              for folder in [".wix", "dist"]:
+                  root = Path(folder)
+                  if not root.exists():
+                      raise SystemExit(f"Missing required folder: {folder}")
+                  for p in root.rglob("*"):
+                      if p.is_file():
+                          z.write(p, p.as_posix())
+          PY
+
+      - name: Package project source
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+
+          excluded = {
+              "node_modules", ".git", ".astro", "dist", ".wix"
+          }
+
+          with ZipFile("source.zip", "w", ZIP_DEFLATED) as z:
               for p in Path(".").rglob("*"):
                   if not p.is_file():
                       continue
@@ -62,6 +82,19 @@ jobs:
                       continue
                   z.write(p, p.as_posix())
           PY
+
+      - name: Report ZIP sizes
+        run: |
+          wc -c build.zip source.zip
+
+      - name: Upload Wix packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: hloks-wix-deployment
+          path: |
+            build.zip
+            source.zip
+
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
