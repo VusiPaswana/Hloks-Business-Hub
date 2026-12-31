@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "astro": "^7.2.0",
-    "@wix/astro": "3.2.1",
-    "@wix/astro-wix-hosting-adapter": "3.0.5"
+    "@wix/astro": "3.2.1"
   }
 }
