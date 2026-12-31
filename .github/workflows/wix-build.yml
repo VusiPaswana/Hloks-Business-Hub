@@ -15,11 +15,25 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      
+      - name: Free GitHub runner disk space
+        run: |
+          echo "Disk space before cleanup:"
+          df -h
+
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/share/boost
+          sudo apt-get clean
+
+          echo "Disk space after cleanup:"
+          df -h
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24
-          
+          node-version: 24          
 
       - name: Install dependencies
         run: |
@@ -62,6 +76,7 @@ jobs:
                           z.write(p, p.as_posix())
           PY
 
+      
       - name: Package project source
         run: |
           python - <<'PY'
@@ -69,8 +84,11 @@ jobs:
           from zipfile import ZipFile, ZIP_DEFLATED
 
           excluded = {
-              "node_modules", ".git", ".astro", "dist", ".wix"
+              "node_modules", ".git", ".astro", "dist",
+              ".wix", ".venv", "__pycache__", "coverage"
           }
+
+          excluded_files = {"build.zip", "source.zip"}
 
           with ZipFile("source.zip", "w", ZIP_DEFLATED) as z:
               for p in Path(".").rglob("*"):
@@ -79,6 +97,8 @@ jobs:
                   if any(part in excluded for part in p.parts):
                       continue
                   if p.name.startswith(".env"):
+                      continue
+                  if p.name in excluded_files:
                       continue
                   z.write(p, p.as_posix())
           PY
