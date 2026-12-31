@@ -90,53 +90,53 @@ jobs:
               print(f"{name}: {path.stat().st_size} bytes - OK")
           PY
      
-      - name: Diagnose and upload build to Wix
+      
+      - name: Diagnose Wix upload URL
         env:
           BUILD_URL: ${{ secrets.WIX_BUILD_UPLOAD_URL }}
         run: |
           set -euo pipefail
 
-          echo "Checking upload URL safely..."
-
           python - <<'PY'
           import os
+          import re
           from urllib.parse import urlsplit
 
-          url = os.environ.get("BUILD_URL", "")
-          clean = url.strip()
+          url = os.environ["BUILD_URL"].strip()
+          allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;=%")
 
-          print("URL present:", bool(clean))
-          print("Starts with HTTPS:", clean.startswith("https://"))
-          print("Contains whitespace:", any(c.isspace() for c in clean))
-          print("Contains control characters:", any(ord(c) < 32 or ord(c) == 127 for c in clean))
-          print("Contains non-ASCII characters:", any(ord(c) > 126 for c in clean))
-          print("Contains backslash:", "\\" in clean)
-          print("Contains unescaped brackets:", any(c in clean for c in "[]{}"))
+          print("Checking URL character encoding...")
+          invalid = sorted(set(c for c in url if c not in allowed))
+          bad_percent = bool(re.search(r"%(?![0-9A-Fa-f]{2})", url))
+
+          print("Invalid URL characters found:", bool(invalid))
+          print("Invalid character codes:", [ord(c) for c in invalid])
+          print("Malformed percent encoding:", bad_percent)
+
+          parsed = urlsplit(url)
+          print("URL fragment present:", bool(parsed.fragment))
 
           try:
-              parsed = urlsplit(clean)
-              print("Hostname valid:", bool(parsed.hostname))
-              print("Query present:", bool(parsed.query))
-              print("Scheme:", parsed.scheme)
-          except Exception as e:
-              print("URL parsing error:", type(e).__name__)
+              print("Port parsing:", parsed.port or "No explicit port")
+          except ValueError:
+              print("Port parsing: INVALID")
 
-          if not clean.startswith("https://") or not parsed.hostname or not parsed.query:
-              raise SystemExit("Upload URL is invalid. Generate a fresh Wix upload URL.")
-
-          if any(c.isspace() or ord(c) < 32 or ord(c) > 126 for c in clean):
-              raise SystemExit("Upload URL contains invalid characters. Check the GitHub secret.")
+          if invalid or bad_percent:
+              raise SystemExit("URL encoding problem detected. Generate a fresh Wix upload URL.")
           PY
 
-          echo "Uploading website build to Wix..."
+          echo "Checking curl version..."
+          curl --version | head -n 1
 
-          curl --globoff --fail --show-error --silent \
-            --connect-timeout 30 \
-            --max-time 300 \
-            -X PUT \
-            -H "Content-Type: application/zip" \
-            --data-binary @build.zip \
-            "$BUILD_URL"
+          echo "Testing URL parsing without uploading..."
+          curl --globoff --verbose --output /dev/null \
+            --connect-timeout 10 \
+            --max-time 15 \
+            "$BUILD_URL" 2>&1 | sed -E \
+            -e 's#(https://)[^/@ ]+:[^/@ ]+@#\1[REDACTED]@#g' \
+            -e 's/(X-Amz-Signature=)[^& ]+/\1[REDACTED]/g' \
+            -e 's/(X-Amz-Security-Token=)[^& ]+/\1[REDACTED]/g' \
+            -e 's/(X-Amz-Credential=)[^& ]+/\1[REDACTED]/g' || true
 
       - name: Upload Wix deployment artifacts
         uses: actions/upload-artifact@v4
