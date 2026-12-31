@@ -1,9 +1,11 @@
+
 name: Build Hloks Business Hub for Wix
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -11,139 +13,137 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
 
     steps:
+      # 1. Download the repository
       - name: Check out source
         uses: actions/checkout@v5
 
+      # 2. Set up Node.js
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version: 24
 
+      # 3. Install project dependencies
       - name: Install dependencies
         run: npm install
 
+      # 4. Build the Wix Astro website
       - name: Build Astro website
-        run: npx astro build
         env:
           WIX_CLIENT_ID: ${{ secrets.WIX_CLIENT_ID }}
+        run: npx astro build
 
+      # 5. Verify Wix build files
       - name: Verify Wix build
         run: |
           set -euo pipefail
 
-          test -d dist
+          echo "Checking Wix build files..."
+
           test -f .wix/build-metadata.json
           test -f dist/_wix/app-manifest.json
 
-          echo "Wix build verified."
+          echo "Wix build metadata found."
+          echo "Wix app manifest found."
 
-      - name: Package build ZIP
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile, ZIP_DEFLATED
+          if [ ! -d dist ]; then
+            echo "ERROR: dist directory missing."
+            exit 1
+          fi
 
-          with ZipFile("build.zip", "w", ZIP_DEFLATED) as z:
-              for folder in [".wix", "dist"]:
-                  for p in Path(folder).rglob("*"):
-                      if p.is_file():
-                          z.write(p, p.as_posix())
+          CLIENT_FILES=$(find dist/client -type f | wc -l)
 
-          print("Build ZIP created.")
-          PY
+          echo "Client files: $CLIENT_FILES"
 
-      - name: Package source ZIP
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile, ZIP_DEFLATED
+          if [ "$CLIENT_FILES" -gt 2500 ]; then
+            echo "ERROR: More than 2500 client files."
+            exit 1
+          fi
 
-          excluded = {
-              "node_modules", ".git", ".astro", "dist",
-              ".wix", ".venv", "__pycache__", "coverage"
-          }
-
-          with ZipFile("source.zip", "w", ZIP_DEFLATED) as z:
-              for p in Path(".").rglob("*"):
-                  if not p.is_file():
-                      continue
-                  if any(part in excluded for part in p.parts):
-                      continue
-                  if p.name.startswith(".env"):
-                      continue
-                  if p.name in {"build.zip", "source.zip"}:
-                      continue
-                  z.write(p, p.as_posix())
-
-          print("Source ZIP created.")
-          PY
-
-      - name: Verify ZIP packages
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile
-
-          for name in ["build.zip", "source.zip"]:
-              path = Path(name)
-
-              assert path.exists() and path.stat().st_size > 0
-
-              with ZipFile(path) as z:
-                  assert z.testzip() is None
-
-              print(f"{name}: {path.stat().st_size} bytes - OK")
-          PY
-
-      - name: Upload website build to Wix
-        env:
-          BUILD_URL: ${{ secrets.WIX_BUILD_UPLOAD_URL }}
+      # 6. Create reproducible Wix build ZIP
+      - name: Create reproducible Wix build ZIP
         run: |
           set -euo pipefail
 
-          EXPECTED_SIZE=344879
-          ACTUAL_SIZE=$(stat -c%s build.zip)
+          rm -f build.zip
 
-          echo "Checking build ZIP size..."
-          echo "Expected: $EXPECTED_SIZE bytes"
-          echo "Actual:   $ACTUAL_SIZE bytes"
+          python3 - <<'PY'
+          import os
+          import zipfile
 
-          if [ "$ACTUAL_SIZE" -ne "$EXPECTED_SIZE" ]; then
-            echo "ERROR: ZIP size does not match the Wix signed upload request."
-            echo "A fresh Wix upload URL must be generated for this ZIP size."
-            exit 1
-          fi
+          files = [".wix/build-metadata.json"]
 
-          if [ -z "$BUILD_URL" ]; then
-            echo "ERROR: Wix upload URL is missing."
-            exit 1
-          fi
+          for root, dirs, names in os.walk("dist"):
+              dirs.sort()
 
-          echo "Uploading website build to Wix..."
+              for name in sorted(names):
+                  path = os.path.join(root, name)
+                  files.append(path)
 
-          curl --globoff --fail --show-error \
-            --connect-timeout 30 \
-            --max-time 300 \
-            -X PUT \
-            -H "Content-Type: application/zip" \
-            -H "Content-Length: $EXPECTED_SIZE" \
-            --data-binary @build.zip \
-            --output wix-upload-response.txt \
-            --write-out "\nHTTP status: %{http_code}\n" \
-            "$BUILD_URL"
+          with zipfile.ZipFile(
+              "build.zip",
+              "w",
+              compression=zipfile.ZIP_DEFLATED,
+              compresslevel=9
+          ) as archive:
 
-          echo "Wix upload request completed."
+              for path in sorted(files):
+                  info = zipfile.ZipInfo(
+                      path,
+                      (2020, 1, 1, 0, 0, 0)
+                  )
 
-      - name: Upload GitHub deployment artifacts
+                  info.compress_type = zipfile.ZIP_DEFLATED
+                  info.external_attr = 0o100644 << 16
+
+                  with open(path, "rb") as file:
+                      archive.writestr(
+                          info,
+                          file.read(),
+                          compress_type=zipfile.ZIP_DEFLATED,
+                          compresslevel=9
+                      )
+
+          print(
+              "Reproducible ZIP size:",
+              os.path.getsize("build.zip"),
+              "bytes"
+          )
+          PY
+
+      # 7. Validate ZIP integrity
+      - name: Validate build ZIP
+        run: |
+          set -euo pipefail
+
+          echo "Checking ZIP integrity..."
+
+          python3 -m zipfile -t build.zip
+
+          echo "ZIP integrity check passed."
+
+          echo "Final ZIP size:"
+          stat -c%s build.zip
+
+      # 8. Save build ZIP as GitHub artifact
+      - name: Upload build artifact
         uses: actions/upload-artifact@v6
         with:
-          name: hloks-wix-deployment
-          path: |
-            build.zip
-            source.zip
-            wix-upload-response.txt
+          name: hloks-business-hub-wix-build
+          path: build.zip
           if-no-files-found: error
           retention-days: 7
+
+      # 9. Display final build information
+      - name: Build summary
+        run: |
+          echo "=================================="
+          echo "HLOKS BUSINESS HUB BUILD COMPLETE"
+          echo "=================================="
+          echo "ZIP size:"
+          stat -c%s build.zip
+          echo "ZIP integrity: PASSED"
+          echo "Wix upload: TEMPORARILY PAUSED"
+          echo "=================================="
