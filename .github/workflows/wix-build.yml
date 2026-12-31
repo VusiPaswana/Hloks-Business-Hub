@@ -90,7 +90,7 @@ jobs:
               print(f"{name}: {path.stat().st_size} bytes - OK")
           PY
 
-            - name: Upload build to Wix
+      - name: Upload build to Wix
         env:
           BUILD_URL: ${{ secrets.WIX_BUILD_UPLOAD_URL }}
         run: |
